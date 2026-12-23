@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace BookShoppingCart.Models.Models
 {
+        // Lookup entity describing the current lifecycle state of an order.
         [Table("OrderStatus")]
         public class OrderStatus
         {

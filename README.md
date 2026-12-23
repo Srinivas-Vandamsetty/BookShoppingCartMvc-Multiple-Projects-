@@ -1,6 +1,6 @@
 # Book Shopping Cart
 
-ASP.NET Core MVC + FastEndpoints API, EF Core/SQL Server and Identity on .NET 9.
+ASP.NET Core MVC + controller-based Web API, EF Core/SQL Server and custom JWT authentication on .NET 9.
 The solution includes the MVC storefront, a single Web API host, shared libraries, and tests.
 Start **BookShoppingCart.WebAPI** for authentication, catalog and commerce APIs.
 

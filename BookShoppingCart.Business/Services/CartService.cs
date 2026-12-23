@@ -1,4 +1,3 @@
-using BookShoppingCart.Business.Factories;
 using BookShoppingCart.Data.Repositories;
 using BookShoppingCart.Models.Models;
 using BookShoppingCart.Models.Models.DTOs;
@@ -7,6 +6,7 @@ using System.Threading.Tasks;
 
 namespace BookShoppingCart.Business.Services
 {
+    /// <summary>Validates cart requests before delegating persistence to the cart repository.</summary>
     public class CartService : ICartService
     {
         private readonly ICartRepository _cartRepo;
@@ -16,56 +16,78 @@ namespace BookShoppingCart.Business.Services
             _cartRepo = cartRepo;
         }
 
-        // Adds a book to the shopping cart
-        public async Task<int> AddItem(int bookId, int qty)
+        // Adds a positive quantity while enforcing the shared maximum cart quantity.
+        public Task<int> AddItem(int bookId, int quantity, CancellationToken cancellationToken = default)
         {
             if (bookId <= 0)
+            {
                 throw new ArgumentException("Invalid book id.");
+            }
 
-            if (qty <= 0 || qty > BookStoreCore.Pricing.CartPricing.MaxQuantity)
+            if (quantity <= 0 || quantity > BookStoreCore.Pricing.CartPricing.MaxQuantity)
+            {
                 throw new ArgumentException("Quantity must be greater than zero.");
+            }
 
-            return await _cartRepo.AddItem(bookId, qty);
+            return _cartRepo.AddItem(bookId, quantity, cancellationToken);
         }
 
-        // Removes a book from the shopping cart
-        public async Task<int> RemoveItem(int bookId)
+        // Allows zero to remove a line, but never accepts a negative quantity.
+        public Task<int> SetQuantity(int bookId, int quantity, CancellationToken cancellationToken = default)
         {
             if (bookId <= 0)
+            {
                 throw new ArgumentException("Invalid book id.");
+            }
 
-            return await _cartRepo.RemoveItem(bookId);
+            if (quantity is < 0 or > BookStoreCore.Pricing.CartPricing.MaxQuantity)
+            {
+                throw new ArgumentException("Invalid quantity.");
+            }
+
+            return _cartRepo.SetQuantity(bookId, quantity, cancellationToken);
         }
 
-        // Retrieves the shopping cart for current user
-        public async Task<ShoppingCart> GetUserCart()
+        // Removes one unit or the final line through the repository.
+        public Task<int> RemoveItem(int bookId, CancellationToken cancellationToken = default)
         {
-            var cart = await _cartRepo.GetUserCart();
+            if (bookId <= 0)
+            {
+                throw new ArgumentException("Invalid book id.");
+            }
+
+            return _cartRepo.RemoveItem(bookId, cancellationToken);
+        }
+
+        // Returns the current user's cart, including an empty cart when none has been persisted.
+        public async Task<ShoppingCart> GetUserCart(CancellationToken cancellationToken = default)
+        {
+            var cart = await _cartRepo.GetUserCart(cancellationToken);
 
             if (cart == null)
+            {
                 throw new InvalidOperationException("Cart repository returned no cart.");
+            }
 
             return cart;
         }
 
-        // Gets total cart item count
-        public async Task<int> GetCartItemCount(string userId = "")
+        public Task<int> GetCartItemCount(CancellationToken cancellationToken = default)
         {
-            if (!string.IsNullOrWhiteSpace(userId) && userId.Length < 3)
-                throw new ArgumentException("Invalid user id.");
-
-            return await _cartRepo.GetCartItemCount(userId);
+            return _cartRepo.GetCartItemCount(cancellationToken);
         }
 
-        // Handles checkout process
-        public async Task<bool> DoCheckout(CheckoutModel model)
+        // Verifies the minimum checkout request before payment and order processing begins.
+        public Task<bool> DoCheckout(CheckoutModel model, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(model);
-            if (string.IsNullOrWhiteSpace(model.PaymentMethod))
-                throw new ArgumentException("Payment method is required.");
 
-            CheckoutPaymentMethods.Normalize(model.PaymentMethod);
-            return await _cartRepo.DoCheckout(model);
+            if (string.IsNullOrWhiteSpace(model.PaymentMethod))
+            {
+                throw new ArgumentException("Payment method is required.");
+            }
+
+            return _cartRepo.DoCheckout(model, cancellationToken);
         }
     }
 }

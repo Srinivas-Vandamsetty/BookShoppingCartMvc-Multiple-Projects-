@@ -7,7 +7,9 @@ namespace BookShoppingCart.Models.Models
     [Table("Book")]
     public class Book : IEntity
     {
+        // The primary key required by IEntity and EF Core.
         public int Id { get; set; }
+        // Archived books stay in order history but are hidden from the active catalogue.
         public bool IsArchived { get; set; }
 
         [Required]
@@ -22,11 +24,13 @@ namespace BookShoppingCart.Models.Models
         public string Image { get; set; } = string.Empty;
         [Required]
         public int GenreId { get; set; }
+        // Navigation properties describe database relationships for EF Core.
         public Genre Genre { get; set; } = null!;
         public List<OrderDetail> OrderDetail { get; set; } = [];
         public List<CartDetail> CartDetail { get; set; } = [];
         public Stock? Stock { get; set; }
 
+        // Display-only values populated for the MVC catalogue; EF Core does not persist them.
         [NotMapped]
         public string GenreName { get; set; } = string.Empty;
         [NotMapped]
@@ -34,6 +38,7 @@ namespace BookShoppingCart.Models.Models
 
         public Book Clone()
         {
+            // Creates a new unsaved book with the catalogue fields copied from this book.
             return new Book
             {
                 BookName = this.BookName,

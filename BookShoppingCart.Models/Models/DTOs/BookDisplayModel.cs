@@ -2,6 +2,7 @@ using System.Collections.Generic;
 
 namespace BookShoppingCart.Models.Models.DTOs
 {
+    // Holds the catalogue page data and the active filter selections for the MVC view.
     public class BookDisplayModel
     {
         public IEnumerable<Book> Books { get; set; } = [];
@@ -9,7 +10,7 @@ namespace BookShoppingCart.Models.Models.DTOs
         public string STerm { get; set; } = string.Empty;
         public int Page { get; set; } = 1;
         public int TotalCount { get; set; }
-        public int GenreId { get; set; } = 0;
+        // Supports selecting more than one genre in the catalogue filter.
         public IReadOnlyCollection<int> GenreIds { get; set; } = [];
         public string Author { get; set; } = string.Empty;
         public decimal? MinPrice { get; set; }

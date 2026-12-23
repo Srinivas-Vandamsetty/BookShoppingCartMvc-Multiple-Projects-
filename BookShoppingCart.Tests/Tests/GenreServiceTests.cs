@@ -5,6 +5,7 @@ using Moq;
 
 namespace BookShoppingCart.Tests.Tests
 {
+    // Verifies genre validation, duplicate checks, and delete protection.
     public class GenreServiceTests
     {
         private readonly Mock<IGenreRepository> _genreRepoMock;
@@ -26,7 +27,7 @@ namespace BookShoppingCart.Tests.Tests
             };
 
             _genreRepoMock
-                .Setup(r => r.GetAllAsync())
+                .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(genres);
 
             // Act
@@ -49,7 +50,7 @@ namespace BookShoppingCart.Tests.Tests
             var genre = new Genre { Id = 1, GenreName = "Fiction" };
 
             _genreRepoMock
-                .Setup(r => r.GetByIdAsync(1))
+                .Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(genre);
 
             var result = await _genreService.GetGenreById(1);
@@ -81,7 +82,7 @@ namespace BookShoppingCart.Tests.Tests
                 new Genre { GenreName = "Fiction" }
             };
 
-            _genreRepoMock.Setup(r => r.NameExists("fiction", 0)).ReturnsAsync(true);
+            _genreRepoMock.Setup(r => r.NameExists("fiction", 0, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
             var newGenre = new Genre { GenreName = "fiction" };
 
@@ -93,14 +94,16 @@ namespace BookShoppingCart.Tests.Tests
         public async Task AddGenre_Valid_AddsGenre()
         {
             _genreRepoMock
-                .Setup(r => r.GetAllAsync())
+                .Setup(r => r.GetAllAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new List<Genre>());
 
             var genre = new Genre { GenreName = "Science" };
 
             await _genreService.AddGenre(genre);
 
-            _genreRepoMock.Verify(r => r.AddAsync(It.Is<Genre>(g => g.GenreName == genre.GenreName && g.Books.Count == 0)), Times.Once);
+            _genreRepoMock.Verify(r => r.AddAsync(
+                It.Is<Genre>(g => g.GenreName == genre.GenreName && g.Books.Count == 0),
+                It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Fact]
@@ -125,7 +128,7 @@ namespace BookShoppingCart.Tests.Tests
             var genre = new Genre { Id = 1, GenreName = "Test" };
 
             _genreRepoMock
-                .Setup(r => r.GetByIdAsync(1))
+                .Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Genre)null!);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -138,15 +141,16 @@ namespace BookShoppingCart.Tests.Tests
             var existing = new Genre { Id = 1, GenreName = "Old" };
 
             _genreRepoMock
-                .Setup(r => r.GetByIdAsync(1))
+                .Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(existing);
 
             var updated = new Genre { Id = 1, GenreName = "New" };
 
             await _genreService.UpdateGenre(updated);
 
-            _genreRepoMock.Verify(r => r.UpdateAsync(It.Is<Genre>(g =>
-                g.GenreName == "New")), Times.Once);
+            _genreRepoMock.Verify(r => r.UpdateAsync(
+                It.Is<Genre>(g => g.GenreName == "New"),
+                It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Fact]
@@ -160,7 +164,7 @@ namespace BookShoppingCart.Tests.Tests
         public async Task DeleteGenre_NotFound_ThrowsException()
         {
             _genreRepoMock
-                .Setup(r => r.GetByIdAsync(It.IsAny<int>()))
+                .Setup(r => r.GetByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Genre)null!);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -173,33 +177,33 @@ namespace BookShoppingCart.Tests.Tests
             var genre = new Genre { Id = 1, GenreName = "Fiction" };
 
             _genreRepoMock
-                .Setup(r => r.GetByIdAsync(1))
+                .Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(genre);
 
             await _genreService.DeleteGenre(1);
 
-            _genreRepoMock.Verify(r => r.DeleteAsync(genre), Times.Once);
+            _genreRepoMock.Verify(r => r.DeleteAsync(genre, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Fact]
         public async Task DeleteGenre_WithLinkedBooks_IsRejected()
         {
-            _genreRepoMock.Setup(r => r.GetByIdAsync(1)).ReturnsAsync(new Genre { Id = 1, GenreName = "Fiction" });
-            _genreRepoMock.Setup(r => r.GetBookCount(1)).ReturnsAsync(3);
+            _genreRepoMock.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(new Genre { Id = 1, GenreName = "Fiction" });
+            _genreRepoMock.Setup(r => r.GetBookCount(1, It.IsAny<CancellationToken>())).ReturnsAsync(3);
 
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _genreService.DeleteGenre(1));
 
             Assert.Contains("3 book", error.Message);
-            _genreRepoMock.Verify(r => r.DeleteAsync(It.IsAny<Genre>()), Times.Never);
+            _genreRepoMock.Verify(r => r.DeleteAsync(It.IsAny<Genre>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Fact]
         public async Task RenameToDuplicate_IsRejectedBeforePersistence()
         {
-            _genreRepoMock.Setup(r=>r.NameExists("Existing", 2)).ReturnsAsync(true);
-            await Assert.ThrowsAsync<InvalidOperationException>(()=>
-                _genreService.UpdateGenre(new Genre { Id=2, GenreName=" Existing " }));
-            _genreRepoMock.Verify(r=>r.UpdateAsync(It.IsAny<Genre>()), Times.Never);
+            _genreRepoMock.Setup(r => r.NameExists("Existing", 2, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                _genreService.UpdateGenre(new Genre { Id = 2, GenreName = " Existing " }));
+            _genreRepoMock.Verify(r => r.UpdateAsync(It.IsAny<Genre>(), It.IsAny<CancellationToken>()), Times.Never);
         }
     }
 }

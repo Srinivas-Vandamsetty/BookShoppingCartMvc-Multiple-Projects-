@@ -9,182 +9,377 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BookShoppingCart.Data.Repositories;
 
-public class CartRepository(ApplicationDbContext db, ICurrentUser currentUser) : ICartRepository
+/// <summary>Persists the current user's cart and executes atomic checkout operations.</summary>
+public class CartRepository : ICartRepository
 {
-    // Serialize mutations for one user's cart across processes, without locking other users.
-    // Stock availability is enforced separately with atomic conditional updates.
-    private async Task LockCart(string userId)
+    private readonly ApplicationDbContext _db;
+    private readonly ICurrentUser _currentUser;
+
+    // Replaces the primary constructor with a normal constructor and explicit fields.
+    public CartRepository(ApplicationDbContext db, ICurrentUser currentUser)
     {
-        if (db.Database.IsSqlServer())
-        {
-            var resource = "cart:" + userId;
-            await db.Database.ExecuteSqlInterpolatedAsync($@"
-DECLARE @result int;
-EXEC @result = sys.sp_getapplock @Resource={resource}, @LockMode='Exclusive',
-    @LockOwner='Transaction', @LockTimeout=10000;
-IF @result < 0 THROW 51000, 'Cart is busy. Please retry.', 1;");
-        }
+        _db = db;
+        _currentUser = currentUser;
     }
 
-    public async Task<int> AddItem(int bookId, int qty)
+    // Adds a book line while checking the current catalogue and available stock.
+    public async Task<int> AddItem(int bookId, int qty, CancellationToken cancellationToken = default)
     {
+        // Validate the input.
         if (bookId <= 0 || qty is < 1 or > CartPricing.MaxQuantity)
+        {
             throw new ArgumentException("Invalid book or quantity (maximum 1000).");
-        var userId = currentUser.UserId;
-        await using var tx = await db.Database.BeginTransactionAsync();
-        await LockCart(userId);
-        var book = await db.Books.AsNoTracking().SingleOrDefaultAsync(b => b.Id == bookId && !b.IsArchived)
-            ?? throw new KeyNotFoundException("Book not found.");
-        var available = await db.Stocks.Where(s => s.BookId == bookId).Select(s => s.Quantity).SingleOrDefaultAsync();
-        var cart = await GetCart(userId);
+        }
+
+        var userId = _currentUser.UserId;
+
+        // Keep the cart write and returned quantity in one transaction.
+        await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
+
+        // Make sure the book exists and read its stock.
+        var (book, available) = await GetAvailableBookAsync(bookId, cancellationToken);
+
+        // Load the cart, or create it if the user has none.
+        var cart = await GetCart(userId, cancellationToken);
+
         if (cart is null)
         {
             cart = new ShoppingCart { UserId = userId };
-            db.ShoppingCarts.Add(cart);
+            _db.ShoppingCarts.Add(cart);
         }
+
+        // Calculate the new quantity and check the limits.
         var line = cart.CartDetails.SingleOrDefault(d => d.BookId == bookId);
         var quantity = checked((line?.Quantity ?? 0) + qty);
+
         if (quantity > CartPricing.MaxQuantity || quantity > available)
+        {
             throw new InvalidOperationException("Requested quantity is not available.");
-        if (line is null && cart.CartDetails.Count >= 100) throw new InvalidOperationException("A cart can contain at most 100 different books.");
+        }
+
+        if (line is null && cart.CartDetails.Count >= 100)
+        {
+            throw new InvalidOperationException("A cart can contain at most 100 different books.");
+        }
+
+        // Add a new line or update the existing one.
         if (line is null)
-            cart.CartDetails.Add(new CartDetail { BookId = bookId, Quantity = quantity, UnitPrice = book.Price });
+        {
+            cart.CartDetails.Add(new CartDetail { BookId = bookId, Quantity = quantity });
+        }
         else
         {
             line.Quantity = quantity;
-            line.UnitPrice = book.Price;
         }
-        await db.SaveChangesAsync();
-        await tx.CommitAsync();
-        return await GetCartItemCount();
+
+        await _db.SaveChangesAsync(cancellationToken);
+
+        // Calculates the current item count before returning it to the caller.
+        var itemCount = cart.CartDetails.Sum(detail => detail.Quantity);
+
+        await tx.CommitAsync(cancellationToken);
+
+        return itemCount;
     }
 
-    public async Task<int> SetQuantity(int bookId, int quantity)
+    // Replaces a line quantity; zero removes the line from the cart.
+    public async Task<int> SetQuantity(int bookId, int quantity, CancellationToken cancellationToken = default)
     {
-        if (bookId <= 0 || quantity is < 0 or > CartPricing.MaxQuantity) throw new ArgumentException("Invalid quantity.");
-        var owner = currentUser.UserId;
-        await using var tx = await db.Database.BeginTransactionAsync();
-        await LockCart(owner);
-        var cart = await GetCart(owner);
+        if (bookId <= 0 || quantity is < 0 or > CartPricing.MaxQuantity)
+        {
+            throw new ArgumentException("Invalid quantity.");
+        }
+
+        var owner = _currentUser.UserId;
+
+        await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
+
+        var cart = await GetCart(owner, cancellationToken);
         var line = cart?.CartDetails.SingleOrDefault(d => d.BookId == bookId);
-        if (line is null && quantity > 0) throw new KeyNotFoundException("Cart item not found.");
+
+        if (line is null && quantity > 0)
+        {
+            throw new KeyNotFoundException("Cart item not found.");
+        }
+
         if (line is not null)
         {
-            if (quantity == 0) db.CartDetails.Remove(line);
+            if (quantity == 0)
+            {
+                // Quantity zero means remove the line.
+                _db.CartDetails.Remove(line);
+                cart!.CartDetails.Remove(line);
+            }
             else
             {
-                var book = await db.Books.AsNoTracking().SingleOrDefaultAsync(b => b.Id == bookId && !b.IsArchived)
-                    ?? throw new KeyNotFoundException("Book not found.");
-                var available = await db.Stocks.Where(s => s.BookId == bookId).Select(s => s.Quantity).SingleOrDefaultAsync();
-                if (quantity > available) throw new InvalidOperationException("Requested quantity is not available.");
-                line.Quantity = quantity; line.UnitPrice = book.Price;
+                var (book, available) = await GetAvailableBookAsync(bookId, cancellationToken);
+
+                if (quantity > available)
+                {
+                    throw new InvalidOperationException("Requested quantity is not available.");
+                }
+
+                line.Quantity = quantity;
             }
-            await db.SaveChangesAsync();
+
+            await _db.SaveChangesAsync(cancellationToken);
         }
-        await tx.CommitAsync();
-        return await GetCartItemCount();
+
+        var itemCount = cart?.CartDetails.Sum(detail => detail.Quantity) ?? 0;
+
+        await tx.CommitAsync(cancellationToken);
+
+        return itemCount;
     }
 
-    public async Task<int> RemoveItem(int bookId)
+    // Removes one unit or the final cart line for a book.
+    public async Task<int> RemoveItem(int bookId, CancellationToken cancellationToken = default)
     {
-        if (bookId <= 0) throw new ArgumentException("Invalid book.");
-        var userId = currentUser.UserId;
-        await using var tx = await db.Database.BeginTransactionAsync();
-        await LockCart(userId);
-        var cart = await GetCart(userId);
+        if (bookId <= 0)
+        {
+            throw new ArgumentException("Invalid book.");
+        }
+
+        var userId = _currentUser.UserId;
+
+        await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
+
+        var cart = await GetCart(userId, cancellationToken);
         var line = cart?.CartDetails.SingleOrDefault(d => d.BookId == bookId);
+
         if (line is not null)
         {
-            if (line.Quantity <= 1) db.CartDetails.Remove(line);
-            else line.Quantity--;
-            await db.SaveChangesAsync();
+            if (line.Quantity <= 1)
+            {
+                // Last unit: remove the whole line.
+                _db.CartDetails.Remove(line);
+                cart!.CartDetails.Remove(line);
+            }
+            else
+            {
+                // More than one unit: remove just one.
+                line.Quantity--;
+            }
+
+            await _db.SaveChangesAsync(cancellationToken);
         }
-        await tx.CommitAsync();
-        return await GetCartItemCount();
+
+        var itemCount = cart?.CartDetails.Sum(detail => detail.Quantity) ?? 0;
+
+        await tx.CommitAsync(cancellationToken);
+
+        return itemCount;
     }
 
-    public async Task<ShoppingCart> GetUserCart()
+    // Loads a read-only cart graph for display, returning an empty cart when none exists.
+    public async Task<ShoppingCart> GetUserCart(CancellationToken cancellationToken = default)
     {
-        var userId = currentUser.UserId;
-        return await db.ShoppingCarts.AsNoTracking()
+        var userId = _currentUser.UserId;
+
+        var cart = await _db.ShoppingCarts
+            .AsNoTracking()
             .Include(c => c.CartDetails).ThenInclude(d => d.Book).ThenInclude(b => b.Stock)
             .Include(c => c.CartDetails).ThenInclude(d => d.Book).ThenInclude(b => b.Genre)
-            .AsSplitQuery().SingleOrDefaultAsync(c => c.UserId == userId)
-            ?? new ShoppingCart { UserId = userId };
+            .AsSplitQuery()
+            .SingleOrDefaultAsync(c => c.UserId == userId, cancellationToken);
+
+        return cart ?? new ShoppingCart { UserId = userId };
     }
 
-    public Task<ShoppingCart?> GetCart(string userId)
+    // Loads a tracked cart only for its owner so mutations can be persisted safely.
+    public Task<ShoppingCart?> GetCart(string userId, CancellationToken cancellationToken = default)
     {
-        if (userId != currentUser.UserId) throw new UnauthorizedAccessException();
-        return db.ShoppingCarts.Include(c => c.CartDetails).SingleOrDefaultAsync(c => c.UserId == userId);
-    }
-
-    public async Task<int> GetCartItemCount(string userId = "")
-    {
-        var owner = currentUser.UserId;
-        if (!string.IsNullOrEmpty(userId) && userId != owner) throw new UnauthorizedAccessException();
-        return await db.CartDetails.Where(d => d.ShoppingCart.UserId == owner).SumAsync(d => (int?)d.Quantity) ?? 0;
-    }
-
-    public async Task<bool> DoCheckout(CheckoutModel model)
-    {
-        ArgumentNullException.ThrowIfNull(model);
-        Validator.ValidateObject(model, new ValidationContext(model), true);
-        var paymentMethod = CheckoutPaymentMethods.Normalize(model.PaymentMethod);
-        if (model.CheckoutKey == Guid.Empty) throw new ArgumentException("Checkout key is required.");
-        var userId = currentUser.UserId;
-        await using var tx = await db.Database.BeginTransactionAsync();
-        await LockCart(userId);
-        // A replay returns the existing committed outcome even after the cart has been emptied.
-        if (await db.Orders.AnyAsync(o => o.UserId == userId && o.CheckoutKey == model.CheckoutKey))
+        if (userId != _currentUser.UserId)
         {
-            await tx.CommitAsync();
+            throw new UnauthorizedAccessException();
+        }
+
+        return _db.ShoppingCarts
+            .Include(c => c.CartDetails)
+            .SingleOrDefaultAsync(c => c.UserId == userId, cancellationToken);
+    }
+
+    // Sums quantities rather than lines so the header shows the true item count.
+    public async Task<int> GetCartItemCount(CancellationToken cancellationToken = default)
+    {
+        var owner = _currentUser.UserId;
+
+        var total = await _db.CartDetails
+            .Where(d => d.ShoppingCart.UserId == owner)
+            .SumAsync(d => (int?)d.Quantity, cancellationToken);
+
+        return total ?? 0;
+    }
+
+    // Converts the cart into one idempotent order after payment and stock validation.
+    public async Task<bool> DoCheckout(CheckoutModel model, CancellationToken cancellationToken = default)
+    {
+        // Validate the checkout form.
+        ArgumentNullException.ThrowIfNull(model);
+
+        Validator.ValidateObject(model, new ValidationContext(model), true);
+
+        var paymentMethod = CheckoutPaymentMethods.Normalize(model.PaymentMethod);
+
+        if (model.CheckoutKey == Guid.Empty)
+        {
+            throw new ArgumentException("Checkout key is required.");
+        }
+
+        var userId = _currentUser.UserId;
+
+        // Start a transaction.
+        await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
+
+        // A retry with the same key returns success without creating a duplicate order.
+        var alreadyOrdered = await _db.Orders
+            .AnyAsync(o => o.UserId == userId && o.CheckoutKey == model.CheckoutKey, cancellationToken);
+
+        if (alreadyOrdered)
+        {
+            await tx.CommitAsync(cancellationToken);
+
             return true;
         }
-        var cart = await GetCart(userId);
+
+        // Load the cart and make sure it is valid.
+        var cart = await GetCart(userId, cancellationToken);
+
         if (cart is null || cart.CartDetails.Count == 0)
+        {
             throw new InvalidOperationException("Your cart is empty.");
+        }
+
         var lines = cart.CartDetails.OrderBy(d => d.BookId).ToList();
-        if (lines.Count > 100) throw new InvalidOperationException("A cart can contain at most 100 different books.");
+
+        if (lines.Count > 100)
+        {
+            throw new InvalidOperationException("A cart can contain at most 100 different books.");
+        }
+
         if (lines.Any(d => d.Quantity is < 1 or > CartPricing.MaxQuantity))
+        {
             throw new InvalidOperationException("Invalid cart quantity.");
+        }
+
+        // Load the current books (active only) for the cart lines.
         var ids = lines.Select(d => d.BookId).ToArray();
-        var books = await db.Books.AsNoTracking().Include(b => b.Genre)
-            .Where(b => ids.Contains(b.Id) && !b.IsArchived).ToDictionaryAsync(b => b.Id);
-        if (books.Count != lines.Count) throw new InvalidOperationException("A book in your cart is no longer available.");
-        if (model.ExpectedCartFingerprint is not null &&
-            model.ExpectedCartFingerprint != CartPricing.Fingerprint(lines.Select(d =>
-                (d.BookId, d.Quantity, books[d.BookId].Price))))
-            throw new InvalidOperationException("Cart prices changed. Please review the updated total.");
-        var quote = CartPricing.Quote(lines.Sum(d => books[d.BookId].Price * d.Quantity), model.CouponCode);
-        var payment = CheckoutPaymentMethods.AuthorizeSandbox(model, quote.Total);
-        if (!payment.IsSuccess) throw new InvalidOperationException("Payment could not be authorized.");
-        var pending = await db.OrderStatuses.SingleOrDefaultAsync(s => s.StatusName == "Pending")
-            ?? throw new InvalidOperationException("Order statuses are not initialized.");
+
+        var books = await _db.Books
+            .AsNoTracking()
+            .Include(b => b.Genre)
+            .Where(b => ids.Contains(b.Id) && !b.IsArchived)
+            .ToDictionaryAsync(b => b.Id, cancellationToken);
+
+        if (books.Count != lines.Count)
+        {
+            throw new InvalidOperationException("A book in your cart is no longer available.");
+        }
+
+        // Reject checkout when prices changed after the customer reviewed the cart.
+        if (model.ExpectedCartFingerprint is not null)
+        {
+            var currentFingerprint = CartPricing.Fingerprint(
+                lines.Select(d => (d.BookId, d.Quantity, books[d.BookId].Price)));
+
+            if (model.ExpectedCartFingerprint != currentFingerprint)
+            {
+                throw new InvalidOperationException("Cart prices changed. Please review the updated total.");
+            }
+        }
+
+        // Calculate all totals server-side; never trust a total supplied by the browser.
+        var subtotal = lines.Sum(d => books[d.BookId].Price * d.Quantity);
+        var quote = CartPricing.Quote(subtotal, model.CouponCode);
+
+        if (!CheckoutPaymentMethods.AuthorizeSandbox(model, quote.Total))
+        {
+            throw new InvalidOperationException("Payment could not be authorized.");
+        }
+
+        // Find the "Pending" order status.
+        var pending = await _db.OrderStatuses
+            .SingleOrDefaultAsync(s => s.StatusName == "Pending", cancellationToken);
+
+        if (pending is null)
+        {
+            throw new InvalidOperationException("Order statuses are not initialized.");
+        }
+
+        // Build the order.
         var order = new Order
         {
-            UserId = userId, CheckoutKey = model.CheckoutKey, Name = model.Name.Trim(),
-            Email = model.Email.Trim(), MobileNumber = model.MobileNumber.Trim(), Address = model.Address.Trim(),
-            PaymentMethod = paymentMethod, IsPaid = paymentMethod != CheckoutPaymentMethods.Cash, OrderStatusId = pending.Id,
-            Subtotal = quote.Subtotal, Discount = quote.Discount, Shipping = quote.Shipping,
-            Total = quote.Total, CouponCode = model.CouponCode?.Trim().ToUpperInvariant()
+            UserId = userId,
+            CheckoutKey = model.CheckoutKey,
+            Name = model.Name.Trim(),
+            Email = model.Email.Trim(),
+            MobileNumber = model.MobileNumber.Trim(),
+            Address = model.Address.Trim(),
+            PaymentMethod = paymentMethod,
+            IsPaid = paymentMethod != CheckoutPaymentMethods.Cash,
+            OrderStatusId = pending.Id,
+            Subtotal = quote.Subtotal,
+            Discount = quote.Discount,
+            Shipping = quote.Shipping,
+            Total = quote.Total,
+            CouponCode = model.CouponCode?.Trim().ToUpperInvariant()
         };
+
+        // Conditionally decrease each stock row to prevent overselling during concurrent checkout.
         foreach (var line in lines)
         {
-            var changed = await db.Stocks.Where(s => s.BookId == line.BookId && s.Quantity >= line.Quantity)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Quantity, s => s.Quantity - line.Quantity));
-            if (changed != 1) throw new InvalidOperationException("Stock changed. Please review your cart.");
+            var changed = await _db.Stocks
+                .Where(s => s.BookId == line.BookId && s.Quantity >= line.Quantity)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(s => s.Quantity, s => s.Quantity - line.Quantity),
+                    cancellationToken);
+
+            if (changed != 1)
+            {
+                throw new InvalidOperationException("Stock changed. Please review your cart.");
+            }
+
             var book = books[line.BookId];
+
+            // Copy the book details into the order line, so history stays correct if the book changes later.
             order.OrderDetail.Add(new OrderDetail
             {
-                BookId = book.Id, Quantity = line.Quantity, UnitPrice = book.Price,
-                BookName = book.BookName, AuthorName = book.AuthorName, GenreName = book.Genre.GenreName
+                BookId = book.Id,
+                Quantity = line.Quantity,
+                UnitPrice = book.Price,
+                BookName = book.BookName,
+                AuthorName = book.AuthorName,
+                GenreName = book.Genre.GenreName
             });
         }
-        db.Orders.Add(order);
-        db.CartDetails.RemoveRange(lines);
-        await db.SaveChangesAsync();
-        await tx.CommitAsync();
+
+        // Save the order, empty the cart, and commit.
+        _db.Orders.Add(order);
+        _db.CartDetails.RemoveRange(lines);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+
         return true;
+    }
+
+    // Retrieves a purchasable book and its current stock level for cart validation.
+    private async Task<(Book Book, int Available)> GetAvailableBookAsync(int bookId, CancellationToken cancellationToken)
+    {
+        var book = await _db.Books
+            .AsNoTracking()
+            .SingleOrDefaultAsync(candidate => candidate.Id == bookId && !candidate.IsArchived, cancellationToken);
+
+        if (book is null)
+        {
+            throw new KeyNotFoundException("Book not found.");
+        }
+
+        var available = await _db.Stocks
+            .Where(stock => stock.BookId == bookId)
+            .Select(stock => stock.Quantity)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return (book, available);
     }
 }

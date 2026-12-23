@@ -8,7 +8,8 @@ using System.Threading.Tasks;
 
 namespace BookShoppingCart.Business.Facades
 {
-    public interface IBookFacade
+/// <summary>Defines book operations that coordinate catalogue data and file storage.</summary>
+public interface IBookFacade
     {
         Task<IEnumerable<Book>> GetBooks(int page = 1);
         Task<Book> GetBookById(int id);

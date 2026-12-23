@@ -3,32 +3,33 @@ using BookShoppingCart.Models.Models;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
-namespace BookShoppingCart.Business.Services
+namespace BookShoppingCart.Business.Services;
+
+/// <summary>Provides the public catalogue search and genre-listing operations.</summary>
+public class HomeService
 {
-    public class HomeService : IHomeService
+    private readonly HomeRepository _homeRepository;
+
+    public HomeService(HomeRepository homeRepository)
     {
-        private readonly IHomeRepository _homeRepository;
+        _homeRepository = homeRepository;
+    }
 
-        // Constructor to initialize the home repository
-        public HomeService(IHomeRepository homeRepository)
-        {
-            _homeRepository = homeRepository;
-        }
+    // Passes validated search and paging options to the repository query.
+    public Task<BookShoppingCart.Models.Models.DTOs.PagedBooks> SearchBooks(
+        string sTerm = "",
+        int genreId = 0,
+        int page = 1,
+        int pageSize = 12,
+        BookShoppingCart.Models.Models.DTOs.CatalogSearchFilters? filters = null,
+        CancellationToken ct = default)
+    {
+        return _homeRepository.SearchBooks(sTerm, genreId, page, pageSize, filters, ct);
+    }
 
-        public Task<BookShoppingCart.Models.Models.DTOs.PagedBooks> SearchBooks(string sTerm = "", int genreId = 0, int page = 1, int pageSize = 12, BookShoppingCart.Models.Models.DTOs.CatalogSearchFilters? filters = null, CancellationToken ct = default) =>
-            _homeRepository.SearchBooks(sTerm, genreId, page, pageSize, filters, ct);
-
-        // Retrieve a list of books based on search term and genre filter
-        public async Task<IEnumerable<Book>> GetBooks(string sTerm = "", int genreId = 0)
-        {
-            return await _homeRepository.GetBooks(sTerm, genreId);
-        }
-
-
-        // Retrieve a list of available genres
-        public async Task<IEnumerable<Genre>> GetGenres()
-        {
-            return await _homeRepository.Genres();
-        }
+    // Returns genres used by catalogue filters and navigation.
+    public Task<IEnumerable<Genre>> GetGenres(CancellationToken cancellationToken = default)
+    {
+        return _homeRepository.Genres(cancellationToken);
     }
 }

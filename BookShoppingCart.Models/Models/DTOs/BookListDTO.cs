@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 
 namespace BookShoppingCart.Models.Models.DTOs
 {
+    // Lightweight projection returned for each catalogue card instead of loading a full EF entity graph.
     public class BookListDTO
     {
         public int Id { get; set; }

@@ -1,26 +1,20 @@
 using BookShoppingCart.Business.Services;
 using BookShoppingCart.Data.Repositories;
 using BookShoppingCart.Models.Models;
-using BookStoreCore.Shared;
 using Moq;
 
 namespace BookShoppingCart.Tests.Tests
 {
+    // Verifies book validation and repository calls without using a real database.
     public class BookServiceTests
     {
         private readonly Mock<IBookRepository> _bookRepoMock;
-        private readonly Mock<IFileService> _fileServiceMock;
-
-        private readonly BookService _bookService;
+        private readonly BookCatalogService _bookService;
 
         public BookServiceTests()
         {
             _bookRepoMock = new Mock<IBookRepository>();
-            _fileServiceMock = new Mock<IFileService>();
-
-            _bookService = new BookService(
-                _bookRepoMock.Object,
-                _fileServiceMock.Object);
+            _bookService = new BookCatalogService(_bookRepoMock.Object);
         }
 
         [Fact]
@@ -60,7 +54,9 @@ namespace BookShoppingCart.Tests.Tests
         public async Task GetBookById_NotFound_ThrowsException()
         {
             _bookRepoMock
-                .Setup(r => r.GetByIdAsync(It.IsAny<int>()))
+                .Setup(r => r.GetByIdAsync(
+                    It.IsAny<int>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Book)null!);
 
             await Assert.ThrowsAsync<KeyNotFoundException>(() =>
@@ -83,7 +79,9 @@ namespace BookShoppingCart.Tests.Tests
             await _bookService.AddBook(book);
 
             // Assert
-            _bookRepoMock.Verify(r => r.AddAsync(book), Times.Once);
+            _bookRepoMock.Verify(r => r.AddAsync(
+                book,
+                It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Fact]
@@ -122,7 +120,9 @@ namespace BookShoppingCart.Tests.Tests
             };
 
             _bookRepoMock
-                .Setup(r => r.GetByIdAsync(book.Id))
+                .Setup(r => r.GetByIdAsync(
+                    book.Id,
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Book)null!);
 
             await Assert.ThrowsAsync<KeyNotFoundException>(() =>
@@ -144,16 +144,22 @@ namespace BookShoppingCart.Tests.Tests
             };
 
             _bookRepoMock
-                .Setup(r => r.GetByIdAsync(1))
+                .Setup(r => r.GetByIdAsync(
+                    1,
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync(book);
 
             // Act
             await _bookService.DeleteBook(1);
 
             // Assert
-            _bookRepoMock.Verify(r => r.UpdateAsync(It.Is<Book>(b => b.IsArchived)), Times.Once);
-            _bookRepoMock.Verify(r => r.DeleteAsync(It.IsAny<Book>()), Times.Never);
-            _fileServiceMock.Verify(f => f.DeleteFile(It.IsAny<string>()), Times.Never);
+            _bookRepoMock.Verify(r => r.UpdateAsync(
+                It.Is<Book>(b => b.IsArchived),
+                It.IsAny<CancellationToken>()), Times.Once);
+
+            _bookRepoMock.Verify(r => r.DeleteAsync(
+                It.IsAny<Book>(),
+                It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Fact]
@@ -167,7 +173,9 @@ namespace BookShoppingCart.Tests.Tests
         public async Task DeleteBook_NotFound_ThrowsException()
         {
             _bookRepoMock
-                .Setup(r => r.GetByIdAsync(It.IsAny<int>()))
+                .Setup(r => r.GetByIdAsync(
+                    It.IsAny<int>(),
+                    It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Book)null!);
 
             await Assert.ThrowsAsync<KeyNotFoundException>(() =>

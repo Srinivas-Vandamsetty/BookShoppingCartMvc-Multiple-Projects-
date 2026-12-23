@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace BookShoppingCart.Models.Models.DTOs;
 
+// Form model for a guarded, auditable order-status change.
 public class UpdateOrderStatusModel
 {
     public int OrderId { get; set; }
@@ -14,5 +15,6 @@ public class UpdateOrderStatusModel
     [Required]
     public int OrderStatusId { get; set; }
 
+    // Provides the status drop-down choices when the MVC page is rendered.
     public IEnumerable<SelectListItem>? OrderStatusList { get; set; }
 }

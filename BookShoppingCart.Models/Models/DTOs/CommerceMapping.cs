@@ -1,14 +1,19 @@
 namespace BookShoppingCart.Models.Models.DTOs;
+
+// Converts between EF entities and API contracts at the boundary of the application.
 public static class CommerceMapping
 {
+    // Maps an entity to a safe API response while tolerating optional loaded navigation properties.
     public static BookResponse ToResponse(this Book book) => new(book.Id, book.BookName, book.AuthorName, book.Price,
         book.GenreId, book.Genre?.GenreName ?? book.GenreName, book.Image, book.Stock?.Quantity ?? book.Quantity, book.IsArchived);
+    // Rebuilds a display model for the legacy MVC client; it is not a tracked database entity.
     public static Book ToModel(this BookResponse book) => new()
     {
         Id = book.Id, BookName = book.BookName, AuthorName = book.AuthorName, Price = book.Price, GenreId = book.GenreId,
         GenreName = book.GenreName, Genre = new Genre { Id = book.GenreId, GenreName = book.GenreName },
         Image = book.Image, Quantity = book.Quantity, Stock = new Stock { BookId = book.Id, Quantity = book.Quantity }, IsArchived = book.IsArchived
     };
+    // Returns order-line snapshots so historical views do not depend on later catalogue changes.
     public static OrderResponse ToResponse(this Order order) => new(order.Id, order.CreateDate, order.OrderStatusId,
         order.OrderStatus.StatusName, order.Subtotal, order.Discount, order.Shipping, order.Total, order.CouponCode,
         order.Name, order.Email, order.MobileNumber, order.Address, order.PaymentMethod, order.IsPaid,

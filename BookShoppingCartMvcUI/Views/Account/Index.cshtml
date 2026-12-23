@@ -1,0 +1,56 @@
+@model BookShoppingCartMvcUI.Models.AccountProfileViewModel
+@{
+    ViewData["Title"] = "Account settings";
+    var initials = string.Concat(Model.UserName.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .Take(2)
+        .Select(part => char.ToUpperInvariant(part[0])));
+}
+
+<section class="account-settings">
+    <div class="account-settings__hero">
+        <div>
+            <p class="account-settings__eyebrow">BOOKVERSE ACCOUNT</p>
+            <h1>Account Settings</h1>
+            <p>Manage your profile and bookstore preferences.</p>
+        </div>
+        <div class="account-settings__identity">
+            <span class="account-avatar">@initials</span>
+            <span><small>Hello, @Model.UserName</small><strong><i class="bi bi-patch-check-fill"></i> Verified Account</strong></span>
+        </div>
+    </div>
+
+    <div class="account-settings__grid">
+        <aside class="account-settings__nav">
+            <a class="active" asp-action="Index"><i class="bi bi-person"></i><span>Personal Information</span></a>
+            <a asp-controller="UserOrder" asp-action="UserOrders"><i class="bi bi-box-seam"></i><span>My Orders</span></a>
+        </aside>
+
+        <main class="account-settings__content">
+            <section class="account-profile">
+                <header class="account-profile__heading">
+                    <span class="account-profile__heading-icon"><i class="bi bi-person"></i></span>
+                    <div><h2>Personal Information</h2><p>Keep your account details up to date for a smoother BookVerse experience.</p></div>
+                </header>
+
+                <form method="post" class="account-profile__form">
+                    <div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
+                    <div class="account-profile__fields">
+                        <div class="account-field"><label>Full name</label><div class="account-readonly"><i class="bi bi-person"></i><span>@Model.UserName</span></div></div>
+                        <div class="account-field"><label>Email address</label><div class="account-readonly"><i class="bi bi-envelope"></i><span>@Model.Email</span></div></div>
+                        <div class="account-field account-field--wide"><label asp-for="PhoneNumber"></label><div class="account-input-wrap"><i class="bi bi-telephone"></i><input asp-for="PhoneNumber" autocomplete="tel" placeholder="Enter your phone number" /></div><span asp-validation-for="PhoneNumber" class="text-danger"></span></div>
+                    </div>
+                    <button type="submit" class="account-profile__save">Update Profile <i class="bi bi-arrow-right"></i></button>
+                </form>
+            </section>
+        </main>
+
+        <aside class="account-settings__summary">
+            <div class="account-summary__top"><span class="account-avatar account-avatar--large">@initials</span><div><h2>@Model.UserName</h2><span class="account-role">@User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value</span><p><i class="bi bi-check-circle-fill"></i> Verified Account</p></div></div>
+            <a class="account-summary__orders" asp-controller="UserOrder" asp-action="UserOrders"><i class="bi bi-box-seam"></i><span><strong>Order History</strong><small>View and track your past orders.</small></span><i class="bi bi-arrow-right"></i></a>
+        </aside>
+    </div>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

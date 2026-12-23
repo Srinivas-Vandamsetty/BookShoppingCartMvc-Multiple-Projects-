@@ -1,4 +1,6 @@
 namespace BookShoppingCart.Models.Models.DTOs;
+
+// Paged catalogue result returned by the legacy catalogue API endpoint.
 public sealed class PagedBooks
 {
     public IReadOnlyList<BookListDTO> Items { get; set; } = [];

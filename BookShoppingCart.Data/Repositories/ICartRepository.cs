@@ -4,14 +4,14 @@ using System.Threading.Tasks;
 
 namespace BookShoppingCart.Data.Repositories
 {
-    // Repository interface for managing shopping cart operations
+    /// <summary>Defines persistence operations for the authenticated user's shopping cart.</summary>
     public interface ICartRepository
     {
-        Task<int> AddItem(int bookId, int qty);
-        Task<int> RemoveItem(int bookId);
-        Task<ShoppingCart> GetUserCart();
-        Task<int> GetCartItemCount(string userId = "");
-        Task<ShoppingCart?> GetCart(string userId);
-        Task<bool> DoCheckout(CheckoutModel model);
+        Task<int> AddItem(int bookId, int qty, CancellationToken cancellationToken = default);
+        Task<int> SetQuantity(int bookId, int quantity, CancellationToken cancellationToken = default);
+        Task<int> RemoveItem(int bookId, CancellationToken cancellationToken = default);
+        Task<ShoppingCart> GetUserCart(CancellationToken cancellationToken = default);
+        Task<int> GetCartItemCount(CancellationToken cancellationToken = default);
+        Task<bool> DoCheckout(CheckoutModel model, CancellationToken cancellationToken = default);
     }
 }

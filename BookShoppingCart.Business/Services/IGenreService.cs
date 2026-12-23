@@ -4,13 +4,14 @@ using System.Threading.Tasks;
 
 namespace BookShoppingCart.Business.Services
 {
-    public interface IGenreService
+/// <summary>Defines validation and management operations for book genres.</summary>
+public interface IGenreService
     {
-        Task<IEnumerable<Genre>> GetGenres();
-        Task<IEnumerable<Genre>> GetGenresWithBookCounts();
-        Task<Genre?> GetGenreById(int id);
-        Task AddGenre(Genre genre);
-        Task UpdateGenre(Genre genre);
-        Task DeleteGenre(int id);
+        Task<IEnumerable<Genre>> GetGenres(CancellationToken cancellationToken = default);
+        Task<IEnumerable<Genre>> GetGenresWithBookCounts(CancellationToken cancellationToken = default);
+        Task<Genre?> GetGenreById(int id, CancellationToken cancellationToken = default);
+        Task AddGenre(Genre genre, CancellationToken cancellationToken = default);
+        Task UpdateGenre(Genre genre, CancellationToken cancellationToken = default);
+        Task DeleteGenre(int id, CancellationToken cancellationToken = default);
     }
 }

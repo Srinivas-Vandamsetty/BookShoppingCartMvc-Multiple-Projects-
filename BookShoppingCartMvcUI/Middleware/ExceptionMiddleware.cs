@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 namespace BookShoppingCartMvcUI.Middleware;
+// Converts unexpected UI exceptions into a safe HTML or JSON response and records the failure.
 public class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddleware> logger)
 {
     public async Task InvokeAsync(HttpContext context)
@@ -11,6 +12,7 @@ public class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddlewa
         catch (Exception ex) when (ex is not OperationCanceledException || !context.RequestAborted.IsCancellationRequested)
         {
             if (context.Response.HasStarted) throw;
+            // Detect database outages before choosing a user-facing status code.
             var databaseFailure = ContainsDatabaseFailure(ex);
             var status = databaseFailure ? StatusCodes.Status503ServiceUnavailable : ex switch
             {

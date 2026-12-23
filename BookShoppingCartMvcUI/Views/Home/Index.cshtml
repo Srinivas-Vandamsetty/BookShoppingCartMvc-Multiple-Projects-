@@ -5,7 +5,7 @@
     var totalPages = (int)Math.Ceiling((double)Model.TotalCount / pageSize);
     var selectedGenres = Model.GenreIds.ToHashSet();
 }
-<link rel="stylesheet" href="~/css/catalog.css" asp-append-version="true" />
+<link rel="stylesheet" href="~/css/pages/catalog/catalog.css" asp-append-version="true" />
 
 <section class="bv-catalog">
     <header class="bv-catalog__hero">
@@ -104,6 +104,6 @@
 </section>
 
 @section Scripts {
-    <script src="~/js/bookCart.js"></script>
-    <script src="~/js/catalog.js" asp-append-version="true"></script>
+    <script src="~/js/catalog/add-to-cart.js"></script>
+    <script src="~/js/catalog/filters.js" asp-append-version="true"></script>
 }

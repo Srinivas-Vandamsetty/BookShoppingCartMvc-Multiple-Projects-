@@ -11,9 +11,11 @@ using System.Threading.Tasks;
 
 namespace BookShoppingCart.Data.Data;
 
+/// <summary>Initializes required roles, statuses, and sample catalogue data for a new database.</summary>
 public class DbSeeder
 {
 
+    // Runs idempotent startup seeding; existing data is never duplicated.
     public static async Task SeedDatabaseAsync(IServiceProvider service)
     {
         var context = service.GetRequiredService<ApplicationDbContext>();
@@ -28,6 +30,7 @@ public class DbSeeder
                     string.Join("; ", result.Errors.Select(e => e.Description)));
             }
         }
+        // Seeds the workflow statuses expected by checkout and order management.
         foreach (var (name, code) in new[] { ("Pending", 1), ("Shipped", 2), ("Delivered", 3), ("Cancelled", 4), ("Returned", 5), ("Refund", 6) })
             if (!await context.OrderStatuses.AnyAsync(s => s.StatusName == name))
                 context.OrderStatuses.Add(new OrderStatus { StatusId = code, StatusName = name });
@@ -37,6 +40,7 @@ public class DbSeeder
         // Administrator accounts are provisioned explicitly; never use a built-in password.
     }
 
+    // Adds sample genres only when they do not already exist.
     private static async Task SeedGenreAsync(ApplicationDbContext context)
     {
         var genres = new[]
@@ -54,6 +58,7 @@ public class DbSeeder
         await context.SaveChangesAsync();
     }
 
+    // Adds starter books only to a completely empty catalogue.
     private static async Task SeedBooksAsync(ApplicationDbContext context)
     {
         var genreIds = await context.Genres.ToDictionaryAsync(g => g.GenreName, g => g.Id);

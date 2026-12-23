@@ -1,6 +1,21 @@
-@BookShoppingCart.WebAPI_HostAddress = http://localhost:5278
+@BookShoppingCart.WebAPI_HostAddress = https://localhost:7149
 
-GET {{BookShoppingCart.WebAPI_HostAddress}}/weatherforecast/
+### Public payment methods
+GET {{BookShoppingCart.WebAPI_HostAddress}}/api/payment-methods
 Accept: application/json
 
 ###
+
+### Sign in with a Base64-encoded email:password Authorization header.
+POST {{BookShoppingCart.WebAPI_HostAddress}}/api/auth/login
+Authorization: Basic {{basicCredentials}}
+
+###
+
+### Refresh an access token.
+POST {{BookShoppingCart.WebAPI_HostAddress}}/api/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}

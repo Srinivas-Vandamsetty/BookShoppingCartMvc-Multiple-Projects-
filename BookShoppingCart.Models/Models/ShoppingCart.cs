@@ -7,22 +7,17 @@ namespace BookShoppingCart.Models.Models
     [Table("ShoppingCart")]
     public class ShoppingCart
     {
-        [NotMapped] public decimal DiscountAmount { get; set; }
-        [NotMapped] public decimal FinalAmount { get; set; }
-
         public int Id { get; set; }
 
         [Required]
         public string UserId { get; set; } = string.Empty;
 
-        public bool IsDeleted { get; set; } = false;
-
+        // Each cart owns zero or more book-quantity lines.
         public ICollection<CartDetail> CartDetails { get; set; } = [];
 
+        // Used only when a legacy MVC view needs a calculated display total.
         [NotMapped]
         public decimal TotalAmount { get; set; }
 
-        [NotMapped]
-        public decimal DiscountedAmount { get; set; }
     }
 }

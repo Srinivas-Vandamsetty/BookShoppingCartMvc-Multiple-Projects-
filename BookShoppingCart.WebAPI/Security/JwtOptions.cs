@@ -8,9 +8,9 @@ public sealed class JwtOptions
     [Required, MaxLength(200)] public string Audience { get; set; } = "";
     [Required] public string SigningKey { get; set; } = "";
     public string[] PreviousSigningKeys { get; set; } = [];
-    [Range(1,30)] public int AccessTokenMinutes { get; set; } = 15;
-    [Range(1,30)] public int RefreshTokenDays { get; set; } = 7;
-    [Range(1,90)] public int SessionDays { get; set; } = 30;
+    [Range(1, 30)] public int AccessTokenMinutes { get; set; } = 15;
+    [Range(1, 30)] public int RefreshTokenDays { get; set; } = 7;
+    [Range(1, 90)] public int SessionDays { get; set; } = 30;
     public bool HasValidKeys()
     {
         try
@@ -22,17 +22,25 @@ public sealed class JwtOptions
     }
     public static SymmetricSecurityKey Key(string encoded)
     {
-        var bytes=Convert.FromBase64String(encoded);
+        var bytes = Convert.FromBase64String(encoded);
         return new SymmetricSecurityKey(bytes) { KeyId = Convert.ToHexString(SHA256.HashData(bytes))[..16] };
     }
     public TokenValidationParameters ValidationParameters() => new()
     {
-        ValidateIssuer = true, ValidIssuer = Issuer,
-        ValidateAudience = true, ValidAudience = Audience, IgnoreTrailingSlashWhenValidatingAudience = false,
-        ValidateIssuerSigningKey = true, IssuerSigningKeys = new[] { SigningKey }.Concat(PreviousSigningKeys).Select(Key),
-        RequireSignedTokens = true, RequireExpirationTime = true, ValidateLifetime = true,
+        ValidateIssuer = true,
+        ValidIssuer = Issuer,
+        ValidateAudience = true,
+        ValidAudience = Audience,
+        IgnoreTrailingSlashWhenValidatingAudience = false,
+        ValidateIssuerSigningKey = true,
+        IssuerSigningKeys = new[] { SigningKey }.Concat(PreviousSigningKeys).Select(Key),
+        RequireSignedTokens = true,
+        RequireExpirationTime = true,
+        ValidateLifetime = true,
         ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
-        ValidTypes = ["at+jwt"], ClockSkew = TimeSpan.FromSeconds(30),
-        NameClaimType = "name", RoleClaimType = "role"
+        ValidTypes = ["at+jwt"],
+        ClockSkew = TimeSpan.FromSeconds(30),
+        NameClaimType = "name",
+        RoleClaimType = "role"
     };
 }

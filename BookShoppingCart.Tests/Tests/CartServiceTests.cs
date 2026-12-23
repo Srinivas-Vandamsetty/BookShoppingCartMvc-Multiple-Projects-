@@ -6,6 +6,7 @@ using Moq;
 
 namespace BookShoppingCart.Tests.Tests
 {
+    // Verifies cart-service validation and repository calls without using a real database.
     public class CartServiceTests
     {
         private readonly Mock<ICartRepository> _cartRepoMock;
@@ -21,13 +22,13 @@ namespace BookShoppingCart.Tests.Tests
         public async Task AddItem_ValidInput_ReturnsResult()
         {
             _cartRepoMock
-                .Setup(r => r.AddItem(1, 2))
+                .Setup(r => r.AddItem(1, 2, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(1);
 
             var result = await _cartService.AddItem(1, 2);
 
             Assert.Equal(1, result);
-            _cartRepoMock.Verify(r => r.AddItem(1, 2), Times.Once);
+            _cartRepoMock.Verify(r => r.AddItem(1, 2, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Fact]
@@ -48,7 +49,7 @@ namespace BookShoppingCart.Tests.Tests
         public async Task RemoveItem_ValidId_ReturnsResult()
         {
             _cartRepoMock
-                .Setup(r => r.RemoveItem(1))
+                .Setup(r => r.RemoveItem(1, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(1);
 
             var result = await _cartService.RemoveItem(1);
@@ -69,7 +70,7 @@ namespace BookShoppingCart.Tests.Tests
             var cart = new ShoppingCart { Id = 1 };
 
             _cartRepoMock
-                .Setup(r => r.GetUserCart())
+                .Setup(r => r.GetUserCart(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(cart);
 
             var result = await _cartService.GetUserCart();
@@ -81,7 +82,7 @@ namespace BookShoppingCart.Tests.Tests
         public async Task GetUserCart_Null_ThrowsException()
         {
             _cartRepoMock
-                .Setup(r => r.GetUserCart())
+                .Setup(r => r.GetUserCart(It.IsAny<CancellationToken>()))
                 .ReturnsAsync((ShoppingCart)null!);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -89,22 +90,26 @@ namespace BookShoppingCart.Tests.Tests
         }
 
         [Fact]
-        public async Task GetCartItemCount_ValidUser_ReturnsCount()
+        public async Task GetCartItemCount_ReturnsCountForCurrentUser()
         {
             _cartRepoMock
-                .Setup(r => r.GetCartItemCount("user123"))
+                .Setup(r => r.GetCartItemCount(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(5);
 
-            var result = await _cartService.GetCartItemCount("user123");
+            var result = await _cartService.GetCartItemCount();
 
             Assert.Equal(5, result);
         }
 
         [Fact]
-        public async Task GetCartItemCount_InvalidUser_ThrowsException()
+        public async Task SetQuantity_ValidInput_ReturnsResult()
         {
-            await Assert.ThrowsAsync<ArgumentException>(() =>
-                _cartService.GetCartItemCount("ab"));
+            _cartRepoMock.Setup(r => r.SetQuantity(1, 3, It.IsAny<CancellationToken>())).ReturnsAsync(3);
+
+            var result = await _cartService.SetQuantity(1, 3);
+
+            Assert.Equal(3, result);
+            _cartRepoMock.Verify(r => r.SetQuantity(1, 3, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Fact]

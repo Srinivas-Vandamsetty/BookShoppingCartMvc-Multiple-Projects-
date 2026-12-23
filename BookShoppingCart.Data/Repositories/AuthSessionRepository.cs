@@ -1,90 +1,173 @@
 using BookShoppingCart.Data.Data;
 using BookShoppingCart.Models.Models;
 using Microsoft.EntityFrameworkCore;
+
 namespace BookShoppingCart.Data.Repositories;
-public sealed class AuthSessionRepository(ApplicationDbContext db) : IAuthSessionRepository
+
+/// <summary>
+/// Defines persistence operations for JWT sessions and refresh-token rotation.
+/// </summary>
+public interface IAuthSessionRepository
 {
+    Task CreateAsync(
+        ApiSession session,
+        ApiRefreshToken token,
+        CancellationToken ct);
+
+    Task<ApiSession?> FindSessionAsync(
+        Guid id,
+        CancellationToken ct);
+
+    Task<ApiRefreshToken?> RotateAsync(
+        string hash,
+        string replacementHash,
+        DateTime now,
+        TimeSpan lifetime,
+        CancellationToken ct);
+
+    Task RevokeAsync(
+        Guid sessionId,
+        string userId,
+        DateTime now,
+        CancellationToken ct);
+
+    Task PurgeExpiredAsync(
+        DateTime cutoff,
+        CancellationToken ct);
+}
+
+/// <summary>Persists revocable JWT sessions and one-time-use refresh tokens.</summary>
+public sealed class AuthSessionRepository : IAuthSessionRepository
+{
+    private readonly ApplicationDbContext _db;
+
+    public AuthSessionRepository(ApplicationDbContext db)
+    {
+        _db = db;
+    }
+
+    // Saves the server-side session and its hashed refresh token as one unit.
     public async Task CreateAsync(ApiSession session, ApiRefreshToken token, CancellationToken ct)
     {
-        db.ApiSessions.Add(session);
-        db.ApiRefreshTokens.Add(token);
-        await db.SaveChangesAsync(ct);
+        _db.ApiSessions.Add(session);
+        _db.ApiRefreshTokens.Add(token);
+
+        await _db.SaveChangesAsync(ct);
     }
-    public Task<ApiSession?> FindSessionAsync(Guid id, CancellationToken ct) =>
-        db.ApiSessions.AsNoTracking().Include(s => s.User).SingleOrDefaultAsync(s => s.Id == id, ct);
-    private async Task LockAsync(Guid id, CancellationToken ct)
+
+    // Reads session state without tracking because validation does not modify the entity.
+    public Task<ApiSession?> FindSessionAsync(Guid id, CancellationToken ct)
     {
-        if (db.Database.IsSqlServer())
-        {
-            var resource = "api-session:" + id.ToString("N");
-            await db.Database.ExecuteSqlInterpolatedAsync($@"
-DECLARE @result int;
-EXEC @result = sys.sp_getapplock @Resource={resource}, @LockMode='Exclusive',
-    @LockOwner='Transaction', @LockTimeout=10000;
-IF @result < 0 THROW 51010, 'Authentication session is busy.', 1;", ct);
-        }
+        return _db.ApiSessions
+            .AsNoTracking()
+            .SingleOrDefaultAsync(s => s.Id == id, ct);
     }
-    public async Task<ApiRefreshToken?> RotateAsync(string hash, string replacementHash,
-        DateTime now, TimeSpan lifetime, CancellationToken ct)
+
+    // Consumes one token and creates its replacement while detecting replay attempts.
+    public async Task<ApiRefreshToken?> RotateAsync(
+        string hash,
+        string replacementHash,
+        DateTime now,
+        TimeSpan lifetime,
+        CancellationToken ct)
     {
-        var sessionId = await db.ApiRefreshTokens.AsNoTracking().Where(t => t.TokenHash == hash)
-            .Select(t => (Guid?)t.SessionId).SingleOrDefaultAsync(ct);
-        if (sessionId is null) return null;
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockAsync(sessionId.Value, ct);
-        var token = await db.ApiRefreshTokens.AsNoTracking().Include(t => t.Session)
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+
+        // Step 1: load the token together with its session.
+        var token = await _db.ApiRefreshTokens
+            .AsNoTracking()
+            .Include(t => t.Session)
             .SingleOrDefaultAsync(t => t.TokenHash == hash, ct);
+
         if (token is null)
         {
             await tx.CommitAsync(ct);
+
             return null;
         }
+
         var session = token.Session;
+
+        // Step 2: reject if the session is revoked or expired.
         if (session.RevokedAtUtc is not null || session.ExpiresAtUtc <= now)
         {
             await tx.CommitAsync(ct);
+
             return null;
         }
+
+        // Step 3: reject (and revoke the session) if this token was already used.
         if (token.ConsumedAtUtc is not null)
         {
             // Reuse indicates a copied token (or concurrent refresh): revoke the whole family.
-            await db.ApiSessions.Where(s => s.Id == session.Id && s.RevokedAtUtc == null)
+            await _db.ApiSessions
+                .Where(s => s.Id == session.Id && s.RevokedAtUtc == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAtUtc, (DateTime?)now), ct);
+
             await tx.CommitAsync(ct);
+
             return null;
         }
+
+        // Step 4: reject if the token itself has expired.
         if (token.ExpiresAtUtc <= now)
         {
             await tx.CommitAsync(ct);
+
             return null;
         }
-        var consumed = await db.ApiRefreshTokens.Where(t => t.Id == token.Id && t.ConsumedAtUtc == null)
+
+        // Step 5: atomically mark the token consumed so concurrent refreshes cannot both succeed.
+        var consumed = await _db.ApiRefreshTokens
+            .Where(t => t.Id == token.Id && t.ConsumedAtUtc == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.ConsumedAtUtc, (DateTime?)now), ct);
+
         if (consumed != 1)
         {
-            await db.ApiSessions.Where(s => s.Id == session.Id && s.RevokedAtUtc == null)
+            await _db.ApiSessions
+                .Where(s => s.Id == session.Id && s.RevokedAtUtc == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAtUtc, (DateTime?)now), ct);
+
             await tx.CommitAsync(ct);
+
             return null;
         }
+
+        // Step 6: create the replacement refresh token.
         var replacement = new ApiRefreshToken
         {
-            Id = Guid.NewGuid(), SessionId = session.Id, TokenHash = replacementHash, CreatedAtUtc = now,
-            ExpiresAtUtc = new[] { now.Add(lifetime), session.ExpiresAtUtc }.Min()
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            TokenHash = replacementHash,
+            CreatedAtUtc = now,
+            ExpiresAtUtc = new[]
+            {
+                now.Add(lifetime),
+                session.ExpiresAtUtc
+            }.Min()
         };
-        db.ApiRefreshTokens.Add(replacement);
-        await db.SaveChangesAsync(ct);
+
+        _db.ApiRefreshTokens.Add(replacement);
+
+        await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
         return replacement;
     }
+
+    // Revokes only the requested session after confirming that it belongs to the caller.
     public async Task RevokeAsync(Guid sessionId, string userId, DateTime now, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockAsync(sessionId, ct);
-        await db.ApiSessions.Where(s => s.Id == sessionId && s.UserId == userId && s.RevokedAtUtc == null)
+        await _db.ApiSessions
+            .Where(s => s.Id == sessionId && s.UserId == userId && s.RevokedAtUtc == null)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAtUtc, (DateTime?)now), ct);
-        await tx.CommitAsync(ct);
     }
-    public Task PurgeExpiredAsync(DateTime cutoff, CancellationToken ct) =>
-        db.ApiSessions.Where(s => s.ExpiresAtUtc < cutoff).ExecuteDeleteAsync(ct);
+
+    // Deletes expired sessions; refresh tokens cascade-delete with their parent sessions.
+    public Task PurgeExpiredAsync(DateTime cutoff, CancellationToken ct)
+    {
+        return _db.ApiSessions
+            .Where(s => s.ExpiresAtUtc < cutoff)
+            .ExecuteDeleteAsync(ct);
+    }
 }

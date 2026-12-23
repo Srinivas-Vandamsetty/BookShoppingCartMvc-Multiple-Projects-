@@ -3,17 +3,56 @@ using BookShoppingCart.Models.Models;
 using BookShoppingCart.Models.Models.DTOs;
 using BookStoreCore.Shared;
 namespace BookShoppingCart.Business.Facades;
-public class BookFacade(IBookService books, IFileService files) : IBookFacade
+
+/// <summary>Coordinates book writes with cover-image storage and cleanup.</summary>
+public class BookFacade : IBookFacade
 {
-    public Task<IEnumerable<Book>> GetBooks(int page = 1) => books.GetBooks(page);
-    public Task<Book> GetBookById(int id) => books.GetBookById(id);
+    private readonly IBookService _books;
+    private readonly IFileService _files;
+    private readonly IBookImageCleanupService _imageCleanup;
+
+    public BookFacade(
+        IBookService books,
+        IFileService files,
+        IBookImageCleanupService imageCleanup)
+    {
+        _books = books;
+        _files = files;
+        _imageCleanup = imageCleanup;
+    }
+
+    // Returns a page of books through the catalogue service.
+    public Task<IEnumerable<Book>> GetBooks(int page = 1)
+    {
+        return _books.GetBooks(page);
+    }
+
+    // Returns one active book through the catalogue service.
+    public Task<Book> GetBookById(int id)
+    {
+        return _books.GetBookById(id);
+    }
+
+    // Saves an optional cover image and then creates the corresponding book.
     public async Task AddBook(BookDTO dto)
     {
+        ArgumentNullException.ThrowIfNull(dto);
+
+        // Tracks a newly created file so it can be removed if the database write fails.
         string? uploaded = null;
+
         try
         {
-            if (dto.ImageFile is not null) uploaded = await files.SaveFile(dto.ImageFile, [".jpeg", ".jpg", ".png"]);
-            await books.AddBook(Map(dto, uploaded ?? ""));
+            // Stores only permitted cover-image formats.
+            if (dto.ImageFile is not null)
+            {
+                uploaded = await _files.SaveFile(dto.ImageFile, [".jpeg", ".jpg", ".png"]);
+            }
+
+            // Maps UI input into the entity expected by the catalogue service.
+            var book = Map(dto, uploaded ?? "");
+
+            await _books.AddBook(book);
         }
         catch (BookWriteUnconfirmedException)
         {
@@ -22,19 +61,36 @@ public class BookFacade(IBookService books, IFileService files) : IBookFacade
         }
         catch
         {
-            if (uploaded is not null) files.DeleteFile(uploaded);
+            // Compensates for a failed database write by removing the newly uploaded file.
+            if (uploaded is not null)
+            {
+                _files.DeleteFile(uploaded);
+            }
+
             throw;
         }
     }
+
+    // Updates book data and removes a replaced cover only after the update succeeds.
     public async Task UpdateBook(BookDTO dto)
     {
-        var existing = await books.GetBookById(dto.Id);
-        var oldImage = existing.Image; // Trust persisted ownership, never a hidden form field.
+        ArgumentNullException.ThrowIfNull(dto);
+
+        // Loads the existing image name before replacing it.
+        var existing = await _books.GetBookById(dto.Id);
+        var oldImage = existing.Image;
         string? uploaded = null;
+
         try
         {
-            if (dto.ImageFile is not null) uploaded = await files.SaveFile(dto.ImageFile, [".jpeg", ".jpg", ".png"]);
-            await books.UpdateBook(Map(dto, uploaded ?? oldImage));
+            if (dto.ImageFile is not null)
+            {
+                uploaded = await _files.SaveFile(dto.ImageFile, [".jpeg", ".jpg", ".png"]);
+            }
+
+            var book = Map(dto, uploaded ?? oldImage);
+
+            await _books.UpdateBook(book);
         }
         catch (BookWriteUnconfirmedException)
         {
@@ -43,25 +99,51 @@ public class BookFacade(IBookService books, IFileService files) : IBookFacade
         }
         catch
         {
-            if (uploaded is not null) files.DeleteFile(uploaded);
+            if (uploaded is not null)
+            {
+                _files.DeleteFile(uploaded);
+            }
+
             throw;
         }
+
+        // Deletes an old cover only when the new cover has been successfully persisted.
         if (uploaded is not null && !string.IsNullOrEmpty(oldImage))
-            await books.DeleteUnusedImage(oldImage);
+        {
+            await _imageCleanup.DeleteIfUnreferencedAsync(oldImage);
+        }
     }
-    private static Book Map(BookDTO dto, string image) => new()
+
+    // Archives the book through the catalogue service.
+    public Task DeleteBook(int id)
     {
-        Id = dto.Id, BookName = dto.BookName, AuthorName = dto.AuthorName,
-        GenreId = dto.GenreId, Price = dto.Price, Image = image
-    };
-    public Task DeleteBook(int id) => books.DeleteBook(id);
+        return _books.DeleteBook(id);
+    }
+
+    // Creates a catalogue copy with a clear, length-safe title suffix.
     public async Task CloneBook(int id)
     {
-        var original = await books.GetBookById(id);
+        var original = await _books.GetBookById(id);
         var clone = original.Clone();
         const string suffix = " (Copy)";
+
+        // Reserves enough title length for the suffix before naming the clone.
         clone.BookName = original.BookName[..Math.Min(original.BookName.Length, 40 - suffix.Length)] + suffix;
-        // Shared assets are retained until no book (including archives) references them.
-        await books.AddBook(clone);
+
+        await _books.AddBook(clone);
+    }
+
+    // Converts UI input to the persistence entity without carrying the uploaded file object downstream.
+    private static Book Map(BookDTO dto, string image)
+    {
+        return new Book
+        {
+            Id = dto.Id,
+            BookName = dto.BookName,
+            AuthorName = dto.AuthorName,
+            GenreId = dto.GenreId,
+            Price = dto.Price,
+            Image = image
+        };
     }
 }

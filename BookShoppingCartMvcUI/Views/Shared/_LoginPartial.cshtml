@@ -6,7 +6,7 @@
 
     @if (User.Identity?.IsAuthenticated == true)
     {
-        <a class="bookverse-account-link" asp-area="Identity" asp-page="/Account/Manage/Index" aria-label="Open your profile">
+        <a class="bookverse-account-link" asp-controller="Account" asp-action="Index" aria-label="Open your profile">
             <span class="bookverse-account-avatar"><i class="bi bi-person-fill"></i></span>
             <span><small>Welcome back</small><strong id="username">@User.Identity?.Name</strong></span>
             <i class="bi bi-chevron-down"></i>
@@ -14,6 +14,5 @@
     }
     else
     {
-        <a class="btn bookverse-signup-button" asp-area="Identity" asp-page="/Account/Register">Sign Up</a>
     }
 </div>

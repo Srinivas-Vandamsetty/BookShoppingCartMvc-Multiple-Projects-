@@ -1,6 +1,5 @@
 using BookShoppingCart.Business.Facades;
 using BookShoppingCart.Business.Services;
-using BookShoppingCart.Business.Strategies;
 using BookShoppingCart.Data.Data;
 using BookShoppingCart.Data.Repositories;
 using BookShoppingCartMvcUI.Middleware;
@@ -9,10 +8,10 @@ using BookStoreCore.Shared;
 using BookStoreCore.Security;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
+// Build the MVC application while reserving special command-line actions for setup tasks.
 var builder = WebApplication.CreateBuilder(args.Where(arg => arg != "--provision-admin" && arg != "--initialize-database").ToArray());
 var connection = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Configure ConnectionStrings:DefaultConnection.");
@@ -25,6 +24,7 @@ if (!builder.Environment.IsDevelopment())
         string.IsNullOrWhiteSpace(builder.Configuration["Email:From"]))
         throw new InvalidOperationException("Configure production email delivery.");
 }
+// This client sends catalogue and commerce requests to the separate Web API.
 builder.Services.AddHttpClient("Catalog", client =>
 {
     var url = builder.Configuration["ApiSettings:BaseUrl"]
@@ -36,6 +36,7 @@ builder.Services.AddHttpClient("Catalog", client =>
     client.Timeout = TimeSpan.FromSeconds(15);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
     .AddHttpMessageHandler<ApiBearerHandler>().RedactLoggedHeaders(["Authorization"]);
+// Authentication has its own client because sign-in requests must never carry browser API tokens.
 builder.Services.AddHttpClient("Authentication", client =>
 {
     var url = builder.Configuration["ApiSettings:BaseUrl"];
@@ -47,6 +48,7 @@ builder.Services.AddHttpClient("Authentication", client =>
     .RedactLoggedHeaders(["Authorization"]);
 builder.Services.AddScoped<AuthenticationApiClient>();
 builder.Services.AddScoped<BrowserAuthenticationService>();
+builder.Services.AddScoped<IAuthenticationUserRepository, AuthenticationUserRepository>();
 builder.Services.AddTransient<ApiBearerHandler>();
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseSqlServer(connection));
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
@@ -56,7 +58,8 @@ builder.Services.AddIdentity<IdentityUser, IdentityRole>(options =>
     options.SignIn.RequireConfirmedAccount = true;
     options.Lockout.MaxFailedAccessAttempts = 5;
     options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
-}).AddEntityFrameworkStores<ApplicationDbContext>().AddDefaultUI().AddDefaultTokenProviders();
+}).AddEntityFrameworkStores<ApplicationDbContext>();
+// The UI uses a secure cookie; the cookie stores only a session id, never raw JWT tokens.
 builder.Services.AddAuthentication(options =>
 {
     options.DefaultAuthenticateScheme = BookVerseAuthenticationDefaults.Scheme;
@@ -82,7 +85,7 @@ builder.Services.AddAuthentication(options =>
         return Task.CompletedTask;
     };
 });
-builder.Services.AddTransient<IEmailSender, SmtpEmailSender>();
+// Automatically validate CSRF tokens for every unsafe form request.
 builder.Services.AddControllersWithViews(options => options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
 builder.Services.AddMemoryCache();
 builder.Services.AddHttpContextAccessor();
@@ -90,10 +93,7 @@ builder.Services.AddHostedService<ImageCleanupService>();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
 builder.Services.AddScoped<IBookRepository, BookRepository>();
 builder.Services.AddScoped<IGenreRepository, GenreRepository>();
-builder.Services.AddScoped<ICartRepository, CartRepository>();
-builder.Services.AddScoped<IStockRepository, StockRepository>();
-builder.Services.AddScoped<IUserOrderRepository, UserOrderRepository>();
-builder.Services.AddScoped<BookService>();
+builder.Services.AddScoped<IBookImageCleanupService, BookImageCleanupService>();
 builder.Services.AddScoped<CommerceApiClient>();
 builder.Services.AddScoped<ICommerceCartGateway>(sp => sp.GetRequiredService<CommerceApiClient>());
 builder.Services.AddScoped<IBookService, RemoteBooks>();
@@ -101,10 +101,7 @@ builder.Services.AddScoped<IBookFacade, BookFacade>();
 builder.Services.AddScoped<IFileService, FileService>();
 builder.Services.AddScoped<IGenreService, GenreService>();
 builder.Services.AddScoped<ICartService, RemoteCart>();
-builder.Services.AddScoped<IStockService, RemoteStock>();
-builder.Services.AddScoped<IUserOrderService, RemoteOrders>();
-builder.Services.AddSingleton<IDiscountService, DiscountService>();
-builder.Services.AddScoped<IShippingStrategy, StandardShippingStrategy>();
+builder.Services.AddScoped<RemoteOrders>();
 
 
 builder.Services.AddRateLimiter(options =>
@@ -115,7 +112,6 @@ builder.Services.AddRateLimiter(options =>
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
         { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
-builder.Services.AddRazorPages();
 var app = builder.Build();
 // Initialization is explicit, never silently applied to a production database.
 if (builder.Configuration.GetValue<bool>("Database:Initialize") || args.Contains("--initialize-database", StringComparer.Ordinal))
@@ -132,6 +128,7 @@ if (args.Contains("--provision-admin", StringComparer.Ordinal))
     await AdminProvisioning.Run(scope.ServiceProvider, builder.Configuration);
     return;
 }
+// Convert unhandled errors into safe messages before rendering a response.
 app.UseMiddleware<ExceptionMiddleware>();
 if (!app.Environment.IsDevelopment()) app.UseHsts();
 app.UseHttpsRedirection();
@@ -141,6 +138,4 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllerRoute("default", "{controller=FrontPage}/{action=Index}/{id?}");
-app.MapRazorPages();
 app.Run();
-public partial class Program { }
